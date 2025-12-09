@@ -625,6 +625,59 @@ async def test_structured_output(gemini_client, model, messages, model_id, weath
 
 
 @pytest.mark.asyncio
+async def test_stream_response_image(gemini_client, model, messages, agenerator, alist):
+    gemini_client.aio.models.generate_content_stream.return_value = agenerator(
+        [
+            genai.types.GenerateContentResponse(
+                candidates=[
+                    genai.types.Candidate(
+                        content=genai.types.Content(
+                            parts=[
+                                genai.types.Part(
+                                    inline_data=genai.types.Blob(
+                                        data=b"fake image bytes",
+                                        mime_type="image/png",
+                                    ),
+                                ),
+                            ],
+                        ),
+                        finish_reason="STOP",
+                    ),
+                ],
+                usage_metadata=genai.types.GenerateContentResponseUsageMetadata(
+                    prompt_token_count=1,
+                    total_token_count=3,
+                ),
+            ),
+        ]
+    )
+
+    tru_chunks = await alist(model.stream(messages))
+    exp_chunks = [
+        {"messageStart": {"role": "assistant"}},
+        {"contentBlockStart": {"start": {}}},
+        {
+            "contentBlockDelta": {
+                "delta": {
+                    "image": {
+                        "format": "png",
+                        "source": {
+                            "type": "base64",
+                            "data": "ZmFrZSBpbWFnZSBieXRlcw==",  # base64 of "fake image bytes"
+                            "media_type": "image/png",
+                        },
+                    }
+                }
+            }
+        },
+        {"contentBlockStop": {}},
+        {"messageStop": {"stopReason": "end_turn"}},
+        {"metadata": {"usage": {"inputTokens": 1, "outputTokens": 2, "totalTokens": 3}, "metrics": {"latencyMs": 0}}},
+    ]
+    assert tru_chunks == exp_chunks
+
+
+@pytest.mark.asyncio
 async def test_stream_handles_non_json_error(gemini_client, model, messages, caplog, alist):
     error_message = "Invalid API key"
     gemini_client.aio.models.generate_content_stream.side_effect = genai.errors.ClientError(

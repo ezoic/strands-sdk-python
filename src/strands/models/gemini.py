@@ -6,6 +6,7 @@
 import json
 import logging
 import mimetypes
+import base64
 from typing import Any, AsyncGenerator, Optional, Type, TypedDict, TypeVar, Union, cast
 
 import pydantic
@@ -395,6 +396,11 @@ class GeminiModel(Model):
                             },
                         )
 
+                    # Handle image content (inline_data with image mime type)
+                    if part.inline_data and part.inline_data.mime_type and part.inline_data.mime_type.startswith("image/"):
+                        # Yield image as a special content block
+                        yield self._format_image_chunk(part)
+
             yield self._format_chunk({"chunk_type": "content_stop", "data_type": "text"})
             yield self._format_chunk(
                 {
@@ -451,3 +457,34 @@ class GeminiModel(Model):
         client = genai.Client(**self.client_args).aio
         response = await client.models.generate_content(**request)
         yield {"output": output_model.model_validate(response.parsed)}
+
+    def _format_image_chunk(self, part: Any) -> StreamEvent:
+        """Format an image part into a stream event.
+
+        Args:
+            part: A Gemini part containing inline_data with image content.
+
+        Returns:
+            A StreamEvent containing the image data.
+        """
+        # Encode image bytes to base64 for transport
+        image_bytes = part.inline_data.data
+        if isinstance(image_bytes, bytes):
+            image_b64 = base64.b64encode(image_bytes).decode("utf-8")
+        else:
+            image_b64 = image_bytes  # Already encoded
+
+        return {
+            "contentBlockDelta": {
+                "delta": {
+                    "image": {
+                        "format": part.inline_data.mime_type.split("/")[-1],  # e.g., "png" from "image/png"
+                        "source": {
+                            "type": "base64",
+                            "data": image_b64,
+                            "media_type": part.inline_data.mime_type,
+                        },
+                    }
+                }
+            }
+        }
